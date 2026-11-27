@@ -21,7 +21,6 @@ int main(int argc, char **argv) {
     if (!cli_parse_args(argc, argv, .help=S("Generate a single amalgamated header "
                                            "containing all the main headers in migi"))) return 1;
 
-    // TODO: document all the MIGI_INCLUDE_* macros at the top of the amalgamated file
     struct {
         Str name;
         Str include_macro;
@@ -57,6 +56,22 @@ int main(int argc, char **argv) {
     StrList amalgam = {0};
     strlist_push(a, &amalgam, S("#ifndef MIGI_AMALGAM_H\n"));
     strlist_push(a, &amalgam, S("#define MIGI_AMALGAM_H\n\n"));
+
+    size_t longest_file_name  = 0;
+    array_foreach(files, file) {
+        longest_file_name = max(longest_file_name, file->name.length);
+    }
+
+    strlist_push(a, &amalgam, S("/*\nSome files are disabled by default. To enable them define the following:\n"));
+    array_foreach(files, file) {
+        if (file->include_macro.length == 0) continue;
+
+        size_t align = longest_file_name - file->name.length + 1;
+        Str file_name = str_skip(file->name, S("src/").length);
+        strlist_pushf(a, &amalgam, "  - %.*s%*.s-> #define %.*s\n", SArg(file_name),
+                      (int)align, " ", SArg(file->include_macro));
+    }
+    strlist_push(a, &amalgam, S("*/\n\n"));
 
     Str no_crt_warnings = S("#if COMPILER_MSVC\n"
         "// Disabling microsoft's \"security\" warnings\n"

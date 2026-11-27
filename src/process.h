@@ -40,7 +40,7 @@ typedef struct {
 
 
 typedef struct {
-    // TODO: implement these
+    // TODO: implement these for linux
     Arena *arena;           // arena to store captured output in (must be set if those options are provided)
     bool capture_stdout;
     bool capture_stderr;
@@ -125,6 +125,37 @@ void win32_push_quoted_cmdline(StrBuilder *quoted, StrList *cmd) {
     }
 }
 
+bool read_pipe(Arena *arena, HANDLE pipe, char *buffer, size_t buffer_size, StrList *list, bool *over) {
+    // PeekNamedPipe is required since ReadFile is a blocking operation
+    // If ReadFile is called while the child process is writing to a different
+    // pipe, it may deadlock since the other pipe will never be read from until
+    // this blocking read is complete, but it cannot start until the child's write
+    // ends.
+    DWORD available;
+    if (!PeekNamedPipe(pipe, NULL, 0, NULL, &available, NULL)) {
+        if (GetLastError() != ERROR_BROKEN_PIPE) return false;
+
+        *over = true;
+        return true;
+    }
+
+    if (available == 0) return true;
+
+    DWORD bytes_read;
+    if (!ReadFile(pipe, buffer, (DWORD)buffer_size, &bytes_read, NULL)) {
+        if (GetLastError() != ERROR_BROKEN_PIPE) return false;
+
+        *over = true;
+        return true;
+    }
+
+    if (bytes_read > 0) {
+        char *data = arena_copy(arena, char, buffer, bytes_read);
+        strlist_push(arena, list, str_from(data, bytes_read));
+    }
+    return true;
+}
+
 
 static CmdResult cmd_run_opt(Cmd *cmd, CmdOpt opt) {
     CmdResult result = {0};
@@ -145,8 +176,48 @@ static CmdResult cmd_run_opt(Cmd *cmd, CmdOpt opt) {
 
     win32_push_quoted_cmdline(&command_line, &cmd->args);
 
-    STARTUPINFO info = { .cb = sizeof(info) };
-    PROCESS_INFORMATION process_info;
+    bool capture_output = opt.capture_stderr || opt.capture_stdout;
+    HANDLE stdout_read  = NULL;
+    HANDLE stdout_write = NULL;
+
+    HANDLE stderr_read  = NULL;
+    HANDLE stderr_write = NULL;
+
+    HANDLE input = INVALID_HANDLE_VALUE;
+    PROCESS_INFORMATION process_info = {0};
+
+    STARTUPINFO info = {0};
+    info.cb = sizeof(info);
+
+    if (capture_output) {
+        SECURITY_ATTRIBUTES security_attrs = {
+            .nLength              = sizeof(security_attrs),
+            .bInheritHandle       = TRUE,
+            .lpSecurityDescriptor = NULL
+        };
+
+        if (opt.capture_stdout) {
+            if (!CreatePipe(&stdout_read, &stdout_write, &security_attrs, 0)) goto end;
+            if (!SetHandleInformation(stdout_read, HANDLE_FLAG_INHERIT, 0)) goto end;
+        }
+
+        if (opt.capture_stderr) {
+            if (!CreatePipe(&stderr_read, &stderr_write, &security_attrs, 0)) goto end;
+            if (!SetHandleInformation(stderr_read, HANDLE_FLAG_INHERIT, 0)) goto end;
+        }
+
+        // Redirect stdin to NUL
+        input = CreateFileA("NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                            &security_attrs, OPEN_EXISTING, 0, NULL);
+
+        if (input == INVALID_HANDLE_VALUE) goto end;
+
+        info.dwFlags    = STARTF_USESTDHANDLES;
+        info.hStdInput  = input;
+        info.hStdOutput = stdout_write;
+        info.hStdError  = stderr_write;
+    }
+
     char *command_line_cstr = (char *)sb_to_cstr(&command_line);
     migi_log(Log_Info, "Running: '%s'", command_line_cstr);
     if (!CreateProcessA(NULL, command_line_cstr, NULL, NULL, true, 0, NULL, NULL, &info, &process_info)) {
@@ -154,6 +225,30 @@ static CmdResult cmd_run_opt(Cmd *cmd, CmdOpt opt) {
                 SArg(cmd->args.head->string), SArg(str_last_error(tmp.arena)));
         result.error = true;
         goto end;
+    }
+
+    if (capture_output) {
+        CloseHandle(stdout_write);
+        stdout_write = NULL;
+        CloseHandle(stderr_write);
+        stderr_write = NULL;
+        CloseHandle(input);
+        input = INVALID_HANDLE_VALUE;
+
+        char buffer[4096];
+        avow(opt.arena, "an arena should be passed in to capture process output");
+
+        bool stdout_over = !opt.capture_stdout;
+        bool stderr_over = !opt.capture_stderr;
+        while (!(stdout_over && stderr_over)) {
+            if (!stdout_over) {
+                if (!read_pipe(opt.arena, stdout_read, buffer, sizeof(buffer), &result.cmd_stdout, &stdout_over)) goto end;
+            }
+
+            if (!stderr_over) {
+                if (!read_pipe(opt.arena, stderr_read, buffer, sizeof(buffer), &result.cmd_stderr, &stderr_over)) goto end;
+            }
+        }
     }
 
     if (WaitForSingleObject(process_info.hProcess, INFINITE) == WAIT_FAILED) {
@@ -170,10 +265,16 @@ static CmdResult cmd_run_opt(Cmd *cmd, CmdOpt opt) {
     }
     result.code = exit_code;
 
-    CloseHandle(process_info.hProcess);
-    CloseHandle(process_info.hThread);
 
 end:
+    if (stdout_read)              CloseHandle(stdout_read);
+    if (stdout_write)                   CloseHandle(stdout_write);
+    if (stderr_read)              CloseHandle(stderr_read);
+    if (stderr_write)                   CloseHandle(stderr_write);
+    if (input != INVALID_HANDLE_VALUE) CloseHandle(input);
+    if (process_info.hProcess)         CloseHandle(process_info.hProcess);
+    if (process_info.hThread)          CloseHandle(process_info.hThread);
+
     arena_rewind(tmp);
 
     if (!opt.no_reset) {
