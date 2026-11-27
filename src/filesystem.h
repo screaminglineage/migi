@@ -36,6 +36,7 @@ static bool dir_delete_opt(Str filepath, DirDeleteOpt opt);
 #define dir_delete(filepath, ...) dir_delete_opt((filepath), (DirDeleteOpt){__VA_ARGS__})
 
 // TODO: Rename these to cwd_*
+// TODO: always return paths with forward slashes, even on windows
 static Str get_cwd(Arena *arena);
 static bool set_cwd(Str cwd);
 static Str get_cwd_executable(Arena *arena);

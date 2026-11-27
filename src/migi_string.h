@@ -183,6 +183,12 @@ migi_printf_format(2, 3) static Str strf(Arena *arena, const char *fmt, ...);
 static Str str__format(Arena *arena, const char *fmt, va_list args);
 
 
+// Parse i64 from string
+bool i64_from_str_ex(Str string, int64_t *result);
+// Convenience function that returns 0 on parse error
+int64_t i64_from_str(Str string);
+
+
 
 
 static Str str_from_range(char *start, char *end) {
@@ -520,7 +526,7 @@ static Str str_replace(Arena *arena, Str str, Str find, Str replace_with) {
     char *replaced_at = replaced;
 
     if (find.length == 0) {
-        array_foreach(&str, ch) {
+        span_foreach(&str, ch) {
             memcpy(replaced_at, replace_with.data, replace_with.length);
             replaced_at += replace_with.length;
             memcpy(replaced_at, ch, 1);
@@ -624,6 +630,34 @@ migi_printf_format(2, 3) static Str strf(Arena *arena, const char *fmt, ...) {
     va_start(args, fmt);
     Str result = str__format(arena, fmt, args);
     va_end(args);
+    return result;
+}
+
+
+bool i64_from_str_ex(Str string, int64_t *result) {
+    int64_t num = 0;
+    bool negative = false;
+    if (str_starts_with(string, S("-"))) {
+        negative = true;
+        str_advance(&string, 1);
+    } else if (str_starts_with(string, S("+"))) {
+        str_advance(&string, 1);
+    }
+
+    for (; string.length != 0 && between(string.data[0], '0', '9'); str_advance(&string, 1)) {
+        num = num*10 + string.data[0] - '0';
+    }
+    if (string.length != 0) return false;
+    if (negative) num *= -1;
+
+    *result = num;
+    return true;
+}
+
+
+int64_t i64_from_str(Str string) {
+    int64_t result = 0;
+    i64_from_str_ex(string, &result);
     return result;
 }
 

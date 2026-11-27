@@ -399,13 +399,26 @@ do {                                                \
 
 #define mem_clear(mem) mem_clear_array(mem, 1)
 
+// Push an element into a span
+// WARNING: This is kinda unsafe since it doesnt care
+// about the underlying memory of the span so overflow
+// checks need to be done before calling this macro
+#define span_push(span, item) \
+    (span)->data[(span)->length++] = (item)
 
-// Iterate over a dynamic array *by reference*
-// Should be used like array_foreach(&array, i) { ... }
-// NOTE: Get the current index using `item - array->data`
-#define array_foreach(array, item)                      \
-    for (type_of((array)->data) (item) = (array)->data; \
-        item < (array)->data + (array)->length;         \
+// Iterate over a span *by reference*
+// Should be used like span_foreach(&span, i) { ... }
+// NOTE: Get the current index using `item - span->data`
+#define span_foreach(span, item)                      \
+    for (type_of((span)->data) (item) = (span)->data; \
+        item < (span)->data + (span)->length;         \
+        item++)
+
+// TODO: see where this can be used
+// Same as span_foreach but for C-Arrays
+#define array_foreach(array, item)            \
+    for (type_of(*(array)) *(item) = (array); \
+        item < (array) + array_len((array));  \
         item++)
 
 

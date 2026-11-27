@@ -154,11 +154,15 @@ static Str cli_help_text_opt(Arena *arena, CliOpt opt);
 #define cli_options_list(arena, ...) cli_options_list_opt((arena), (CliOpt){ .cli = &global_cli, __VA_ARGS__ })
 static Str cli_options_list_opt(Arena *arena, CliOpt opt);
 
+// Check if the help flag was set (for auto-help)
+static bool clic_help_was_set(Cli *cli);
+
 // Get the type of a CliArg as a Str
 static Str cli_arg_type_to_str(CliArgType type);
 
 // Lower level function to directly access the options table by name
 static CliArg *cli_arg_by_name(Cli *cli, Str name);
+
 
 #define cli_arg_from_var(var)                            \
     _Generic((var),                                      \
@@ -174,6 +178,8 @@ static CliArg *cli_arg_by_name(Cli *cli, Str name);
 #define cli_var_name(var) cli_arg_from_var((var))->name
 #define cli_var_was_set(var) cli_arg_from_var((var))->was_set
 
+// Convenience macro for auto-help on global cli 
+#define cli_help_was_set() clic_help_was_set(&global_cli)
 
 // Get global cli fields
 #define cli_executable() global_cli.executable
@@ -194,8 +200,6 @@ static CliArg *cli_arg_by_name(Cli *cli, Str name);
 #define cli_foreach(arg)            clic_foreach(&global_cli, arg)
 #define cli_args_foreach(arg)       clic_args_foreach(&global_cli, arg)
 #define cli_meta_args_foreach(arg)  clic_meta_args_foreach(&global_cli, arg)
-
-
 
 
 threadvar Cli global_cli = {0};
@@ -324,7 +328,11 @@ static Str *cli_add_str_opt(Str name, Str help, CliStrOpt opt) {
     int32_t index = cli__push_arg(opt.cli->arena, opt.cli, arg);
     assertf(cli__lookup(opt.cli, name) == NULL, "redefinition of option: '%.*s'", SArg(name));
     cli__insert(opt.cli->arena, opt.cli, name, index);
-    array_foreach(&opt.aliases, alias) {
+    span_foreach(&opt.aliases, alias) {
+        // TODO: log all the alias conflicts with "redefinition of alias for option: '-foo' was first seen in option: '-bar'"
+        // assertf(cli__lookup(opt.cli, *alias) == NULL, "redefinition of alias: '-%.*s', for option: '-%.*s', first seen for option: '-%.*s'",
+        // SArg(*alias), SArg(arg.name), SArg(cli_arg_by_name(opt.cli, *alias)->name));
+
         assertf(cli__lookup(opt.cli, *alias) == NULL, "redefinition of option: '%.*s'", SArg(name));
         cli__insert(opt.cli->arena, opt.cli, *alias, index);
     }
@@ -349,7 +357,7 @@ static int64_t *cli_add_i64_opt(Str name, Str help, CliIntOpt opt) {
     int32_t index = cli__push_arg(opt.cli->arena, opt.cli, arg);
     assertf(cli__lookup(opt.cli, name) == NULL, "redefinition of option: '%.*s'", SArg(name));
     cli__insert(opt.cli->arena, opt.cli, name, index);
-    array_foreach(&opt.aliases, alias) {
+    span_foreach(&opt.aliases, alias) {
         assertf(cli__lookup(opt.cli, *alias) == NULL, "redefinition of option: '%.*s'", SArg(name));
         cli__insert(opt.cli->arena, opt.cli, *alias, index);
     }
@@ -374,7 +382,7 @@ static bool *cli_add_bool_opt(Str name, Str help, CliBoolOpt opt) {
     int32_t index = cli__push_arg(opt.cli->arena, opt.cli, arg);
     assertf(cli__lookup(opt.cli, name) == NULL, "redefinition of option: '%.*s'", SArg(name));
     cli__insert(opt.cli->arena, opt.cli, name, index);
-    array_foreach(&opt.aliases, alias) {
+    span_foreach(&opt.aliases, alias) {
         assertf(cli__lookup(opt.cli, *alias) == NULL, "redefinition of option: '%.*s'", SArg(name));
         cli__insert(opt.cli->arena, opt.cli, *alias, index);
     }
@@ -399,7 +407,7 @@ static double *cli_add_double_opt(Str name, Str help, CliDoubleOpt opt) {
     int32_t index = cli__push_arg(opt.cli->arena, opt.cli, arg);
     assertf(cli__lookup(opt.cli, name) == NULL, "redefinition of option: '%.*s'", SArg(name));
     cli__insert(opt.cli->arena, opt.cli, name, index);
-    array_foreach(&opt.aliases, alias) {
+    span_foreach(&opt.aliases, alias) {
         assertf(cli__lookup(opt.cli, *alias) == NULL, "redefinition of option: '%.*s'", SArg(name));
         cli__insert(opt.cli->arena, opt.cli, *alias, index);
     }
@@ -422,7 +430,7 @@ static StrList *cli_list_str_opt(Str name, Str help, CliListStrOpt opt) {
     int32_t index = cli__push_arg(opt.cli->arena, opt.cli, arg);
     assertf(cli__lookup(opt.cli, name) == NULL, "redefinition of option: '%.*s'", SArg(name));
     cli__insert(opt.cli->arena, opt.cli, name, index);
-    array_foreach(&opt.aliases, alias) {
+    span_foreach(&opt.aliases, alias) {
         assertf(cli__lookup(opt.cli, *alias) == NULL, "redefinition of option: '%.*s'", SArg(name));
         cli__insert(opt.cli->arena, opt.cli, *alias, index);
     }
@@ -640,7 +648,7 @@ static bool cli_parse_args_opt(int argc, char **argv, CliParseOpt opt) {
             cli_arg = cli_arg_by_name(opt.cli, key);
             if (!cli_arg) goto_end_with(false);
 
-            if (cli_arg->nargs > 0) {
+            if (cli_arg->nargs != 0) {
                 if (i + 1 == argc) {
                     migi_log(Log_Error, "expected argument after option: '%.*s'", SArg(key));
                     goto_end_with(false);
@@ -707,7 +715,7 @@ static Str cli_options_list_opt(Arena *arena, CliOpt opt) {
     size_t max_option_length = 0;
     StrBuilder options_sb = {.arena=tmp.arena};
     clic_foreach(opt.cli, arg) {
-        array_foreach(&arg->aliases, alias) {
+        span_foreach(&arg->aliases, alias) {
             sb_pushf(&options_sb, "-%.*s, ", SArg(*alias));
         }
 
@@ -795,5 +803,13 @@ static Str cli_help_text_opt(Arena *arena, CliOpt opt) {
     arena_temp_release(tmp);
     return sb_to_str(&help_text);
 }
+
+
+static bool clic_help_was_set(Cli *cli) {
+    CliArg *arg = cli_arg_by_name(cli, S("help"));
+    return arg && arg->was_set;
+}
+
+
 
 #endif // MIGI_CLI_PARSE_NEW_H

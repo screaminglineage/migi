@@ -311,9 +311,10 @@ int main(int argc, char **argv) {
             // millions of compiler flags to set the output directory for each
             // compilation object
             Str prev_cwd = get_cwd(arena);
-            if (!set_cwd(S("./build"))) return 1;
+            if (!dir_make_if_not_exists(S("build"))) return 1;
+            if (!set_cwd(S("./build")))              return 1;
             CmdResult result = cmd_run(&compile_cmd /*, .no_log_cmd=true*/);
-            if (!set_cwd(prev_cwd)) return 1;
+            if (!set_cwd(prev_cwd))                  return 1;
 
 #else
             CmdResult result = cmd_run(&compile_cmd);

@@ -21,6 +21,7 @@ int main(int argc, char **argv) {
     if (!cli_parse_args(argc, argv, .help=S("Generate a single amalgamated header "
                                            "containing all the main headers in migi"))) return 1;
 
+    // TODO: document all the MIGI_INCLUDE_* macros at the top of the amalgamated file
     struct {
         Str name;
         Str include_macro;
@@ -42,6 +43,7 @@ int main(int argc, char **argv) {
         { .name=S("src/dynamic_string.h"),  .include_macro=S("MIGI_INCLUDE_FILESYSTEM") },
         { .name=S("src/dir_walker.h"),      .include_macro=S("MIGI_INCLUDE_FILESYSTEM") },
         { .name=S("src/filesystem.h"),      .include_macro=S("MIGI_INCLUDE_FILESYSTEM") },
+        { .name=S("src/process.h"),         .include_macro=S("MIGI_INCLUDE_PROCESS") },
     };
 
     if (*show_headers) {

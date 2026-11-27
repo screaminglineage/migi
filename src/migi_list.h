@@ -233,7 +233,7 @@ static StrList strlist_from_str(Arena *a, Str str) {
 
 static StrList strlist_from_span(Arena *a, StrSpan span) {
     StrList list = {0};
-    array_foreach(&span, str) {
+    span_foreach(&span, str) {
         strlist_push(a, &list, *str);
     }
     return list;

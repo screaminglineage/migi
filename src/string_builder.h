@@ -220,17 +220,19 @@ static void sb_push_str(StrBuilder *sb, Str string) {
 }
 
 static void sb_push_cstr(StrBuilder *sb, const char *cstr) {
+    if (!cstr) return;
     size_t length = strlen(cstr);
     sb_push_buffer(sb, cstr, length);
 }
 
 static void sb_push_strspan(StrBuilder *sb, StrSpan str_span) {
-    array_foreach(&str_span, str) {
+    span_foreach(&str_span, str) {
         sb_push_str(sb, *str);
     }
 }
 
 static void sb_push_buffer(StrBuilder *sb, const char *buf, size_t length) {
+    if (length == 0) return;
     sb__init(sb);
     arena_copy(sb->arena, char, buf, length);
     sb->length += length;
@@ -289,7 +291,7 @@ static Str sb_to_str_opt(StrBuilder *sb, StrBuilderOpt opt) {
 // NOTE: The cstring returned from this function is not separately allocated
 // and is destroyed after a subsequent push onto the string builder
 static const char *sb_to_cstr_opt(StrBuilder *sb, StrBuilderOpt opt) {
-    sb_push_char(sb, 0);
+    sb_push_null(sb);
     const char *cstr = (const char *)sb->data;
     arena_pop(sb->arena, char, 1);
     memory_unpoison(cstr, sb->length + 1);

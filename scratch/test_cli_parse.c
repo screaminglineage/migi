@@ -66,6 +66,7 @@ int main(int argc, char **argv) {
     printf("-real:  %s\n",  bool_to_cstr(cli_var_was_set(real)));
     printf("-list:  %s\n",  bool_to_cstr(cli_var_was_set(list)));
     printf("-check: %s\n",  bool_to_cstr(cli_var_was_set(check)));
+    printf("-help:  %s\n",  bool_to_cstr(clic_help_was_set(&cli)));
     printf("\n\n");
 
     printf("Positional Arguments: \n");

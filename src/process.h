@@ -76,7 +76,7 @@ static void cmd__push_many(Cmd *cmd, StrSpan args) {
         cmd->owns_arena = true;
         cmd->arena = arena_init();
     }
-    array_foreach(&args, arg) {
+    span_foreach(&args, arg) {
         strlist_push(cmd->arena, &cmd->args, *arg);
     }
 }
@@ -144,13 +144,11 @@ static CmdResult cmd_run_opt(Cmd *cmd, CmdOpt opt) {
     }
 
     win32_push_quoted_cmdline(&command_line, &cmd->args);
-    sb_push_null(&command_line);
-
-    migi_log(Log_Info, "Running: '%s'", command_line.data);
 
     STARTUPINFO info = { .cb = sizeof(info) };
     PROCESS_INFORMATION process_info;
     char *command_line_cstr = (char *)sb_to_cstr(&command_line);
+    migi_log(Log_Info, "Running: '%s'", command_line_cstr);
     if (!CreateProcessA(NULL, command_line_cstr, NULL, NULL, true, 0, NULL, NULL, &info, &process_info)) {
         migi_log(Log_Error, "Failed to run `%.*s`: %.*s",
                 SArg(cmd->args.head->string), SArg(str_last_error(tmp.arena)));
