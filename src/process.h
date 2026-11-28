@@ -21,8 +21,6 @@ typedef struct {
 typedef struct {
     int code;               // exit code of the program that was ran
     bool error;             // true if there was an error in running the command (TODO: never set for linux)
-    StrList cmd_stdout;
-    StrList cmd_stderr;
 } CmdResult;
 
 // NOTE: These two are separate since `str_span("foo")` is suprisingly valid.
@@ -41,9 +39,8 @@ typedef struct {
 
 typedef struct {
     // TODO: implement these for linux
-    Arena *arena;           // arena to store captured output in (must be set if those options are provided)
-    bool capture_stdout;
-    bool capture_stderr;
+    StrBuilder *stdout_sb;
+    StrBuilder *stderr_sb;
 
     bool shell;             // run through the shell
     bool background;        // run in background (only possible when running through shell)
@@ -125,7 +122,7 @@ void win32_push_quoted_cmdline(StrBuilder *quoted, StrList *cmd) {
     }
 }
 
-bool read_pipe(Arena *arena, HANDLE pipe, char *buffer, size_t buffer_size, StrList *list, bool *over) {
+bool read_pipe(StrBuilder *sb, HANDLE pipe, bool *over) {
     // PeekNamedPipe is required since ReadFile is a blocking operation
     // If ReadFile is called while the child process is writing to a different
     // pipe, it may deadlock since the other pipe will never be read from until
@@ -141,6 +138,9 @@ bool read_pipe(Arena *arena, HANDLE pipe, char *buffer, size_t buffer_size, StrL
 
     if (available == 0) return true;
 
+    size_t buffer_size = 4096;
+    char *buffer = arena_push(sb->arena, char, 4096);
+
     DWORD bytes_read;
     if (!ReadFile(pipe, buffer, (DWORD)buffer_size, &bytes_read, NULL)) {
         if (GetLastError() != ERROR_BROKEN_PIPE) return false;
@@ -149,10 +149,10 @@ bool read_pipe(Arena *arena, HANDLE pipe, char *buffer, size_t buffer_size, StrL
         return true;
     }
 
-    if (bytes_read > 0) {
-        char *data = arena_copy(arena, char, buffer, bytes_read);
-        strlist_push(arena, list, str_from(data, bytes_read));
-    }
+    size_t extra = buffer_size - bytes_read;
+    arena_pop(sb->arena, char, extra);
+    sb->length += bytes_read;
+
     return true;
 }
 
@@ -176,7 +176,7 @@ static CmdResult cmd_run_opt(Cmd *cmd, CmdOpt opt) {
 
     win32_push_quoted_cmdline(&command_line, &cmd->args);
 
-    bool capture_output = opt.capture_stderr || opt.capture_stdout;
+    bool capture_output = opt.stdout_sb || opt.stderr_sb;
     HANDLE stdout_read  = NULL;
     HANDLE stdout_write = NULL;
 
@@ -196,12 +196,14 @@ static CmdResult cmd_run_opt(Cmd *cmd, CmdOpt opt) {
             .lpSecurityDescriptor = NULL
         };
 
-        if (opt.capture_stdout) {
+        if (opt.stdout_sb) {
+            sb__init(opt.stdout_sb);
             if (!CreatePipe(&stdout_read, &stdout_write, &security_attrs, 0)) goto end;
             if (!SetHandleInformation(stdout_read, HANDLE_FLAG_INHERIT, 0)) goto end;
         }
 
-        if (opt.capture_stderr) {
+        if (opt.stderr_sb) {
+            sb__init(opt.stderr_sb);
             if (!CreatePipe(&stderr_read, &stderr_write, &security_attrs, 0)) goto end;
             if (!SetHandleInformation(stderr_read, HANDLE_FLAG_INHERIT, 0)) goto end;
         }
@@ -235,18 +237,15 @@ static CmdResult cmd_run_opt(Cmd *cmd, CmdOpt opt) {
         CloseHandle(input);
         input = INVALID_HANDLE_VALUE;
 
-        char buffer[4096];
-        avow(opt.arena, "an arena should be passed in to capture process output");
-
-        bool stdout_over = !opt.capture_stdout;
-        bool stderr_over = !opt.capture_stderr;
+        bool stdout_over = !opt.stdout_sb;
+        bool stderr_over = !opt.stderr_sb;
         while (!(stdout_over && stderr_over)) {
             if (!stdout_over) {
-                if (!read_pipe(opt.arena, stdout_read, buffer, sizeof(buffer), &result.cmd_stdout, &stdout_over)) goto end;
+                if (!read_pipe(opt.stdout_sb, stdout_read, &stdout_over)) goto end;
             }
 
             if (!stderr_over) {
-                if (!read_pipe(opt.arena, stderr_read, buffer, sizeof(buffer), &result.cmd_stderr, &stderr_over)) goto end;
+                if (!read_pipe(opt.stderr_sb, stderr_read, &stderr_over)) goto end;
             }
         }
     }
